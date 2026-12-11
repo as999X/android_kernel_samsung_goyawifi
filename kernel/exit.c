@@ -1613,6 +1613,25 @@ end:
 	return retval;
 }
 
+/* backport of "pidfd: add P_PIDFD to waitid()" (Linux 5.4), needed by glib >= 2.80 */
+static struct pid *pidfd_get_pid(unsigned int fd)
+{
+	struct fd f;
+	struct pid *pid;
+
+	f = fdget(fd);
+	if (!f.file)
+		return ERR_PTR(-EBADF);
+	if (f.file->f_op == &pidfd_fops) {
+		pid = f.file->private_data;
+		get_pid(pid);
+	} else {
+		pid = ERR_PTR(-EBADF);
+	}
+	fdput(f);
+	return pid;
+}
+
 static long kernel_waitid(int which, pid_t upid, struct waitid_info *infop,
 			  int options, struct rusage *ru)
 {
@@ -1641,11 +1660,19 @@ static long kernel_waitid(int which, pid_t upid, struct waitid_info *infop,
 		if (upid <= 0)
 			return -EINVAL;
 		break;
+	case P_PIDFD:
+		type = PIDTYPE_PID;
+		if (upid < 0)
+			return -EINVAL;
+		pid = pidfd_get_pid(upid);
+		if (IS_ERR(pid))
+			return PTR_ERR(pid);
+		break;
 	default:
 		return -EINVAL;
 	}
 
-	if (type < PIDTYPE_MAX)
+	if (type < PIDTYPE_MAX && !pid)
 		pid = find_get_pid(upid);
 
 	wo.wo_type	= type;

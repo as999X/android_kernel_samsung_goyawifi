@@ -2072,6 +2072,13 @@ config AUTO_ZRELADDR
 config EFI_STUB
 	bool
 
+config ARM_GOYA_EFI_SKIP_LOW_128M
+	bool "goyawifi: UEFI stub places the kernel at 128 MiB"
+	depends on EFI
+	help
+	  The goyawifi UEFI reserves ranges in the first 128 MiB, where the 4.19 EFI stub
+	  wants an unused 32 MiB window. Use 128 MiB as the start of RAM (128 MiB less RAM).
+
 config EFI
 	bool "UEFI runtime support"
 	depends on OF && !CPU_BIG_ENDIAN && MMU && AUTO_ZRELADDR && !XIP_KERNEL

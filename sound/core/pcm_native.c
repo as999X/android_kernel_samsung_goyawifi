@@ -2838,6 +2838,175 @@ static int snd_pcm_sync_ptr(struct snd_pcm_substream *substream,
 	return 0;
 }
 
+#if BITS_PER_LONG == 32
+/*
+ * goya: the 64-bit time layouts of Linux 5.6, for 32-bit programs built with a
+ * 64-bit time_t (Debian 13 armhf and later). Their alsa-lib only talks to the
+ * PCM through these ioctls (the mmap of status/control is not used), so without
+ * them every playback fails with ENOTTY. Same layout as upstream uapi.
+ */
+struct goya_ts64 { s64 tv_sec; s64 tv_nsec; };
+
+struct goya_pcm_mmap_status64 {
+	snd_pcm_state_t state;
+	u32 pad1;
+	snd_pcm_uframes_t hw_ptr;
+	u32 pad2;			/* little endian: the pad follows the 32-bit uframe */
+	struct goya_ts64 tstamp;
+	snd_pcm_state_t suspended_state;
+	u32 pad3;
+	struct goya_ts64 audio_tstamp;
+};
+
+struct goya_pcm_mmap_control64 {
+	snd_pcm_uframes_t appl_ptr;
+	u32 pad2;
+	snd_pcm_uframes_t avail_min;
+	u32 pad4;
+};
+
+struct goya_pcm_sync_ptr64 {
+	u32 flags;
+	u32 pad1;
+	union {
+		struct goya_pcm_mmap_status64 status;
+		unsigned char reserved[64];
+	} s;
+	union {
+		struct goya_pcm_mmap_control64 control;
+		unsigned char reserved[64];
+	} c;
+};
+
+struct goya_pcm_status64 {
+	snd_pcm_state_t state;
+	u8 rsvd[4];
+	s64 trigger_tstamp_sec;
+	s64 trigger_tstamp_nsec;
+	s64 tstamp_sec;
+	s64 tstamp_nsec;
+	snd_pcm_uframes_t appl_ptr;
+	snd_pcm_uframes_t hw_ptr;
+	snd_pcm_sframes_t delay;
+	snd_pcm_uframes_t avail;
+	snd_pcm_uframes_t avail_max;
+	snd_pcm_uframes_t overrange;
+	snd_pcm_state_t suspended_state;
+	u32 audio_tstamp_data;
+	s64 audio_tstamp_sec;
+	s64 audio_tstamp_nsec;
+	s64 driver_tstamp_sec;
+	s64 driver_tstamp_nsec;
+	u32 audio_tstamp_accuracy;
+	unsigned char reserved[52 - 4 * sizeof(s64)];
+} __packed;
+
+#define GOYA_PCM_IOCTL_SYNC_PTR64	_IOWR('A', 0x23, struct goya_pcm_sync_ptr64)
+#define GOYA_PCM_IOCTL_STATUS64		_IOR('A', 0x20, struct goya_pcm_status64)
+#define GOYA_PCM_IOCTL_STATUS_EXT64	_IOWR('A', 0x24, struct goya_pcm_status64)
+
+static int snd_pcm_sync_ptr64(struct snd_pcm_substream *substream,
+			      struct goya_pcm_sync_ptr64 __user *_sync_ptr)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct goya_pcm_sync_ptr64 sync_ptr;
+	volatile struct snd_pcm_mmap_status *status;
+	volatile struct snd_pcm_mmap_control *control;
+	snd_pcm_uframes_t hw_avail;
+	int err;
+
+	BUILD_BUG_ON(sizeof(struct goya_pcm_sync_ptr64) != 136);
+	BUILD_BUG_ON(sizeof(struct goya_pcm_status64) != 128);
+	memset(&sync_ptr, 0, sizeof(sync_ptr));
+	if (get_user(sync_ptr.flags, (u32 __user *)&(_sync_ptr->flags)))
+		return -EFAULT;
+	if (copy_from_user(&sync_ptr.c.control, &(_sync_ptr->c.control),
+			   sizeof(struct goya_pcm_mmap_control64)))
+		return -EFAULT;
+	status = runtime->status;
+	control = runtime->control;
+	if (sync_ptr.flags & SNDRV_PCM_SYNC_PTR_HWSYNC) {
+		err = snd_pcm_hwsync(substream);
+		if (err < 0)
+			return err;
+	}
+	snd_pcm_stream_lock_irq(substream);
+	if (!(sync_ptr.flags & SNDRV_PCM_SYNC_PTR_APPL)) {
+		err = pcm_lib_apply_appl_ptr(substream,
+					     sync_ptr.c.control.appl_ptr);
+		if (err < 0) {
+			snd_pcm_stream_unlock_irq(substream);
+			return err;
+		}
+	} else {
+		sync_ptr.c.control.appl_ptr = control->appl_ptr;
+	}
+	if (!(sync_ptr.flags & SNDRV_PCM_SYNC_PTR_AVAIL_MIN))
+		control->avail_min = sync_ptr.c.control.avail_min;
+	else
+		sync_ptr.c.control.avail_min = control->avail_min;
+
+	if (runtime->render_flag & SNDRV_NON_DMA_MODE) {
+		hw_avail = snd_pcm_playback_hw_avail(runtime);
+		if ((hw_avail >= runtime->start_threshold)
+			&& (runtime->render_flag & SNDRV_RENDER_STOPPED)) {
+			if (substream->ops->restart)
+				substream->ops->restart(substream);
+		}
+	}
+	sync_ptr.s.status.state = status->state;
+	sync_ptr.s.status.hw_ptr = status->hw_ptr;
+	sync_ptr.s.status.tstamp.tv_sec = status->tstamp.tv_sec;
+	sync_ptr.s.status.tstamp.tv_nsec = status->tstamp.tv_nsec;
+	sync_ptr.s.status.suspended_state = status->suspended_state;
+	sync_ptr.s.status.audio_tstamp.tv_sec = status->audio_tstamp.tv_sec;
+	sync_ptr.s.status.audio_tstamp.tv_nsec = status->audio_tstamp.tv_nsec;
+	snd_pcm_stream_unlock_irq(substream);
+	if (copy_to_user(_sync_ptr, &sync_ptr, sizeof(sync_ptr)))
+		return -EFAULT;
+	return 0;
+}
+
+static int snd_pcm_status_user64(struct snd_pcm_substream *substream,
+				 struct goya_pcm_status64 __user *_status,
+				 bool ext)
+{
+	struct snd_pcm_status st;
+	struct goya_pcm_status64 st64;
+	int res;
+
+	memset(&st, 0, sizeof(st));
+	memset(&st64, 0, sizeof(st64));
+	if (ext && get_user(st.audio_tstamp_data,
+			    (u32 __user *)(&_status->audio_tstamp_data)))
+		return -EFAULT;
+	res = snd_pcm_status(substream, &st);
+	if (res < 0)
+		return res;
+	st64.state = st.state;
+	st64.trigger_tstamp_sec = st.trigger_tstamp.tv_sec;
+	st64.trigger_tstamp_nsec = st.trigger_tstamp.tv_nsec;
+	st64.tstamp_sec = st.tstamp.tv_sec;
+	st64.tstamp_nsec = st.tstamp.tv_nsec;
+	st64.appl_ptr = st.appl_ptr;
+	st64.hw_ptr = st.hw_ptr;
+	st64.delay = st.delay;
+	st64.avail = st.avail;
+	st64.avail_max = st.avail_max;
+	st64.overrange = st.overrange;
+	st64.suspended_state = st.suspended_state;
+	st64.audio_tstamp_data = st.audio_tstamp_data;
+	st64.audio_tstamp_sec = st.audio_tstamp.tv_sec;
+	st64.audio_tstamp_nsec = st.audio_tstamp.tv_nsec;
+	st64.driver_tstamp_sec = st.driver_tstamp.tv_sec;
+	st64.driver_tstamp_nsec = st.driver_tstamp.tv_nsec;
+	st64.audio_tstamp_accuracy = st.audio_tstamp_accuracy;
+	if (copy_to_user(_status, &st64, sizeof(st64)))
+		return -EFAULT;
+	return 0;
+}
+#endif
+
 static int snd_pcm_tstamp(struct snd_pcm_substream *substream, int __user *_arg)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -2971,6 +3140,14 @@ static int snd_pcm_common_ioctl(struct file *file,
 		return snd_pcm_status_user(substream, arg, false);
 	case SNDRV_PCM_IOCTL_STATUS_EXT:
 		return snd_pcm_status_user(substream, arg, true);
+#if BITS_PER_LONG == 32
+	case GOYA_PCM_IOCTL_STATUS64:
+		return snd_pcm_status_user64(substream, arg, false);
+	case GOYA_PCM_IOCTL_STATUS_EXT64:
+		return snd_pcm_status_user64(substream, arg, true);
+	case GOYA_PCM_IOCTL_SYNC_PTR64:
+		return snd_pcm_sync_ptr64(substream, arg);
+#endif
 	case SNDRV_PCM_IOCTL_CHANNEL_INFO:
 		return snd_pcm_channel_info_user(substream, arg);
 	case SNDRV_PCM_IOCTL_PREPARE:

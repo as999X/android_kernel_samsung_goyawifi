@@ -166,6 +166,14 @@ unsigned long efi_entry(void *handle, efi_system_table_t *sys_table,
 		pr_efi_err(sys_table, "Failed to relocate kernel\n");
 		goto fail_free_cmdline;
 	}
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	/*
+	 * The decompressor takes the RAM base from the zImage address (masked to
+	 * 128 MiB). The FDT and initrd limits below must use that same base, or
+	 * the FDT lands under it, outside the kernel's memory.
+	 */
+	dram_base = *image_addr & ~(SZ_128M - 1);
+#endif
 
 	/* Ask the firmware to clear memory on unclean shutdown */
 	efi_enable_reset_attack_mitigation(sys_table);

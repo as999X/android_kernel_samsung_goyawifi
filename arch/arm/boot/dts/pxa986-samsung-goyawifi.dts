@@ -226,8 +226,8 @@
 			enable-gpios = <&gpio 98 GPIO_ACTIVE_LOW>;
 			extcon = <&muic>;
 			monitored-battery = <&battery>;
-			summit,dcp-input-current-microamp = <500000>;
-			summit,fast-charge-current-microamp = <500000>;
+			summit,dcp-input-current-microamp = <1000000>;	/* stock SM-T110: TA input 1000 mA */
+			summit,fast-charge-current-microamp = <1200000>;	/* stock 1550 mA, the chip stops at 1200 */
 			summit,float-voltage-microvolt = <4320000>;
 		};
 	};
@@ -577,9 +577,11 @@
 	};
 };
 
-/* ChipIdea USB 2.0 Device Controller */
+/* ChipIdea USB 2.0: device (to a PC) and, with an OTG cable (the MUIC sees its ID pin), host for USB sticks,
+ * keyboards and mice (TabWizDE 0.13). The tablet does not power the OTG port: a powered hub or Y-cable is needed. */
 &usb {
-	extcon = <&muic>;
+	extcon = <&muic>, <&muic>;
+	dr_mode = "otg";
 	force-vbus;
 	status = "okay";
 };
