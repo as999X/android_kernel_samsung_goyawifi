@@ -91,6 +91,24 @@ ENTRY(stext)
 	@ ensure svc mode and all interrupts masked
 	safe_svcmode_maskall r9
 
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	@ goyawifi: blue bar on the UEFI framebuffer = kernel entry reached (MMU off)
+	mov	r3, #0x17000000
+	add	r3, r3, #(560 * 4096)
+	add	r3, r3, #(200 * 4)
+	mov	r4, #0xff000000
+	orr	r4, r4, #0xff
+	mov	r5, #40
+1:	mov	r6, #100
+	mov	r7, r3
+2:	str	r4, [r7], #4
+	subs	r6, r6, #1
+	bne	2b
+	add	r3, r3, #4096
+	subs	r5, r5, #1
+	bne	1b
+#endif
+
 	mrc	p15, 0, r9, c0, c0		@ get processor id
 	bl	__lookup_processor_type		@ r5=procinfo r9=cpuid
 	movs	r10, r5				@ invalid processor (r5=0)?

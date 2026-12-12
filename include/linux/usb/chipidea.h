@@ -61,6 +61,8 @@ struct ci_hdrc_platform_data {
 #define CI_HDRC_OVERRIDE_PHY_CONTROL	BIT(12) /* Glue layer manages phy */
 #define CI_HDRC_REQUIRES_ALIGNED_DMA	BIT(13)
 #define CI_HDRC_FORCE_VBUS_ACTIVE_ALWAYS BIT(14)
+/* host + device controller whose DCCPARAMS lacks the HC bit (Marvell PXA988 U2O) */
+#define CI_HDRC_FORCE_DUAL_ROLE		BIT(15)
 	enum usb_dr_mode	dr_mode;
 #define CI_HDRC_CONTROLLER_RESET_EVENT		0
 #define CI_HDRC_CONTROLLER_STOPPED_EVENT	1

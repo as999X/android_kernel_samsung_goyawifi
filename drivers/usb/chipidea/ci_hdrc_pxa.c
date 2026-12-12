@@ -214,6 +214,10 @@ static int ci_hdrc_pxa_probe(struct platform_device *pdev)
 		pxa->pdata.dr_mode = USB_DR_MODE_PERIPHERAL;
 
 	pxa->pdata.flags = CI_HDRC_DISABLE_STREAMING | CI_HDRC_REQUIRES_ALIGNED_DMA;
+	/* the U2O controller does host (EHCI at +0x100, as the stock kernel's ehci-mv used it) but its
+	 * DCCPARAMS has no HC bit: without this the core says "doesn't support host" and OTG never works */
+	if (pxa->pdata.dr_mode == USB_DR_MODE_OTG)
+		pxa->pdata.flags |= CI_HDRC_FORCE_DUAL_ROLE;
 
 	if (of_property_read_bool(dev->of_node, "force-vbus"))
 		pxa->pdata.flags |= CI_HDRC_FORCE_VBUS_ACTIVE_ALWAYS;

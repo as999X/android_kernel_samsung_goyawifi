@@ -138,6 +138,21 @@ void __stack_chk_fail(void)
 extern int do_decompress(u8 *input, int len, u8 *output, void (*error)(char *x));
 
 
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+/* goyawifi: coloured bars at the bottom of the UEFI framebuffer show how far the boot got */
+static void goya_bar(int x0, unsigned int color)
+{
+	volatile unsigned int *fb = (volatile unsigned int *)0x17000000;
+	int x, y;
+
+	for (y = 560; y < 600; y++)
+		for (x = x0; x < x0 + 100; x++)
+			fb[y * 1024 + x] = color;
+}
+#else
+#define goya_bar(x, c) do { } while (0)
+#endif
+
 void
 decompress_kernel(unsigned long output_start, unsigned long free_mem_ptr_p,
 		unsigned long free_mem_ptr_end_p,
@@ -152,13 +167,17 @@ decompress_kernel(unsigned long output_start, unsigned long free_mem_ptr_p,
 
 	arch_decomp_setup();
 
+	goya_bar(0, 0xffff0000);		/* red: decompressor running */
 	putstr("Uncompressing Linux...");
 	ret = do_decompress(input_data, input_data_end - input_data,
 			    output_data, error);
-	if (ret)
+	if (ret) {
+		goya_bar(100, 0xffff00ff);	/* magenta: decompression failed */
 		error("decompressor returned an error");
-	else
+	} else {
+		goya_bar(100, 0xff00ff00);	/* green: kernel decompressed */
 		putstr(" done, booting the kernel.\n");
+	}
 }
 
 void fortify_panic(const char *name)

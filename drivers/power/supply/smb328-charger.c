@@ -73,6 +73,7 @@ struct smb328_charger {
 	bool expired;
 	bool charge_on;
 	bool configured;
+	bool otg_on;
 
 	int status;
 	int health;
@@ -299,12 +300,83 @@ static int smb328_get_battery_info(struct smb328_charger *chg,
 	return 0;
 }
 
+/*
+ * USB host (OTG) cable: power the port from the charger's boost, as the stock
+ * SM-T110 kernel does (smb327_charger_otg_control: register 0x06 bit 5 set =
+ * boost on), with charging off.
+ */
+static int smb328_set_otg(struct smb328_charger *chg, bool on)
+{
+	int cmd, v, ret, close_ret;
+
+	cmd = smb328_read(chg, SMB328_COMMAND);
+	if (cmd < 0)
+		return cmd;
+	if (on)
+		cmd |= SMB328_CMD_CHARGE_DISABLE;
+	ret = smb328_write(chg, SMB328_COMMAND, cmd | SMB328_CMD_ALLOW_WRITE);
+	if (ret)
+		return ret;
+
+	v = smb328_read(chg, SMB328_OTG_LDO_CTRL);
+	if (v < 0)
+		ret = v;
+	else
+		ret = smb328_write(chg, SMB328_OTG_LDO_CTRL,
+				   on ? (v | BIT(5)) : (v & ~BIT(5)));
+
+	close_ret = smb328_write(chg, SMB328_COMMAND,
+				 cmd & ~SMB328_CMD_ALLOW_WRITE);
+	if (!ret)
+		ret = close_ret;
+	if (!ret) {
+		chg->otg_on = on;
+		chg->charge_on = false;
+		chg->configured = false;
+		dev_info_ratelimited(chg->dev, "USB host cable: VBUS boost %s\n",
+			 on ? "on" : "off");
+	}
+	return ret;
+}
+
 static void smb328_update(struct smb328_charger *chg)
 {
 	bool online, dedicated, on;
 	int usb_type, temp_deci, voltage_uv;
 	int stat, fault, ret;
 	u32 target_in_ua;
+
+	if (chg->edev) {
+		bool host = extcon_get_state(chg->edev, EXTCON_USB_HOST) > 0;
+
+		if (host != chg->otg_on) {
+			ret = smb328_set_otg(chg, host);
+			if (ret)
+				dev_err(chg->dev, "OTG boost %s failed: %d\n",
+					host ? "on" : "off", ret);
+		}
+		if (host && chg->otg_on) {
+			/* the charger's I2C watchdog resets its registers to the OTP defaults
+			 * (0x06 bit 5 clear = boost off): keep the boost asserted, as the
+			 * stock driver's periodic set_property did */
+			int v = smb328_read(chg, SMB328_OTG_LDO_CTRL);
+
+			if (v >= 0 && !(v & BIT(5))) {
+				i2c_smbus_write_byte_data(chg->client, SMB328_IRQ_CLEAR, 0xff);
+				chg->otg_on = false;
+				ret = smb328_set_otg(chg, true);
+				if (ret)
+					dev_err(chg->dev, "OTG boost re-enable failed: %d\n", ret);
+			}
+		}
+		if (host) {
+			chg->online = false;
+			chg->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+			chg->status = POWER_SUPPLY_STATUS_DISCHARGING;
+			chg->charge_type = POWER_SUPPLY_CHARGE_TYPE_NONE;
+			return;
+		}
+	}
 
 	smb328_detect_cable(chg, &online, &usb_type);
 	dedicated = online && (usb_type == POWER_SUPPLY_USB_TYPE_DCP);

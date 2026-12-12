@@ -253,7 +253,8 @@ int ci_hdrc_host_init(struct ci_hdrc *ci)
 {
 	struct ci_role_driver *rdrv;
 
-	if (!hw_read(ci, CAP_DCCPARAMS, DCCPARAMS_HC))
+	if (!(ci->platdata->flags & CI_HDRC_FORCE_DUAL_ROLE) &&
+	    !hw_read(ci, CAP_DCCPARAMS, DCCPARAMS_HC))
 		return -ENXIO;
 
 	rdrv = devm_kzalloc(ci->dev, sizeof(struct ci_role_driver), GFP_KERNEL);

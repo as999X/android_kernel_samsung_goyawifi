@@ -6,6 +6,7 @@
 #include <linux/component.h>
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/of_graph.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -226,8 +227,19 @@ static int mmp_drm_bind(struct device *dev)
 	drm_mode_config_reset(drm);
 	drm_kms_helper_poll_init(drm);
 
-	ret = drm_fb_helper_remove_conflicting_framebuffers(NULL, "mmp-drm",
-							    false);
+	{
+		/* TabWizDE 0.14: the UEFI framebuffer (efifb) covers the same memory but does not say so; with
+		 * no apertures it was never removed, /dev/fb0 stayed the dead efifb and plymouth crashed on it.
+		 * Remove every generic firmware framebuffer. */
+		struct apertures_struct *ap = alloc_apertures(1);
+		if (ap) {
+			ap->ranges[0].base = 0;
+			ap->ranges[0].size = ~0;
+			ret = drm_fb_helper_remove_conflicting_framebuffers(ap, "mmp-drm", false);
+			kfree(ap);
+		} else
+			ret = drm_fb_helper_remove_conflicting_framebuffers(NULL, "mmp-drm", false);
+	}
 	if (ret)
 		goto err_poll_fini;
 

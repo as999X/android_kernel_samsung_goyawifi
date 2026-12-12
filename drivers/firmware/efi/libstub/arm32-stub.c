@@ -191,6 +191,22 @@ out:
 	return status;
 }
 
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+static void goya_print_hex(efi_system_table_t *sys_table, char *label,
+			   unsigned long v)
+{
+	char buf[12];
+	int i;
+
+	for (i = 0; i < 8; i++)
+		buf[i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 0xf];
+	buf[8] = '\n';
+	buf[9] = 0;
+	efi_printk(sys_table, label);
+	efi_printk(sys_table, buf);
+}
+#endif
+
 efi_status_t handle_kernel_image(efi_system_table_t *sys_table,
 				 unsigned long *image_addr,
 				 unsigned long *image_size,
@@ -212,6 +228,20 @@ efi_status_t handle_kernel_image(efi_system_table_t *sys_table,
 
 	status = reserve_kernel_base(sys_table, dram_base, reserve_addr,
 				     reserve_size);
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	/*
+	 * goyawifi UEFI: firmware-reserved ranges (OBM at 0, CP + ramoops up to
+	 * 0x0817ffff) block the 32 MiB window at the first 128 MiB boundaries. Try the
+	 * next 128 MiB boundaries; the kernel ignores the RAM below the one that works.
+	 */
+	while (status != EFI_SUCCESS && dram_base < SZ_512M) {
+		dram_base += SZ_128M;
+		status = reserve_kernel_base(sys_table, dram_base, reserve_addr,
+					     reserve_size);
+		if (status == EFI_SUCCESS)
+			pr_efi(sys_table, "goya: kernel RAM starts at a higher 128 MiB boundary\n");
+	}
+#endif
 	if (status != EFI_SUCCESS) {
 		pr_efi_err(sys_table, "Unable to allocate memory for uncompressed kernel.\n");
 		return status;
@@ -225,6 +255,36 @@ efi_status_t handle_kernel_image(efi_system_table_t *sys_table,
 	status = efi_relocate_kernel(sys_table, image_addr, *image_size,
 				     *image_size,
 				     dram_base + MAX_UNCOMP_KERNEL_SIZE, 0);
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	/*
+	 * If the preferred address was taken, efi_relocate_kernel() falls back
+	 * to the lowest free memory, which may lie below dram_base; the
+	 * decompressor would then pick the wrong RAM base. Move it up.
+	 */
+	if (status == EFI_SUCCESS && *image_addr < dram_base) {
+		unsigned long a;
+		efi_physical_addr_t ea;
+		unsigned long np = round_up(*image_size, EFI_ALLOC_ALIGN) / EFI_PAGE_SIZE;
+		efi_system_table_t *sys_table_arg = sys_table;
+
+		pr_efi(sys_table, "goya: zImage landed below the RAM base, moving it\n");
+		status = EFI_OUT_OF_RESOURCES;
+		for (a = dram_base + MAX_UNCOMP_KERNEL_SIZE;
+		     a + *image_size <= dram_base + ZIMAGE_OFFSET_LIMIT; a += SZ_1M) {
+			ea = a;
+			if (efi_call_early(allocate_pages, EFI_ALLOCATE_ADDRESS,
+					   EFI_LOADER_DATA, np, &ea) == EFI_SUCCESS) {
+				memcpy((void *)a, (void *)*image_addr, *image_size);
+				efi_free(sys_table, *image_size, *image_addr);
+				*image_addr = a;
+				status = EFI_SUCCESS;
+				break;
+			}
+		}
+	}
+	goya_print_hex(sys_table, "goya: RAM base   ", dram_base);
+	goya_print_hex(sys_table, "goya: zImage at  ", *image_addr);
+#endif
 	if (status != EFI_SUCCESS) {
 		pr_efi_err(sys_table, "Failed to relocate kernel.\n");
 		efi_free(sys_table, *reserve_size, *reserve_addr);

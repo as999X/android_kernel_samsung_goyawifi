@@ -80,6 +80,8 @@ __setup("fpe=", fpe_setup);
 
 extern void init_default_cache_policy(unsigned long);
 extern void paging_init(const struct machine_desc *desc);
+extern void goya_earlyfb_before_paging(void);
+extern void goya_earlyfb_after_paging(void);
 extern void early_mm_init(const struct machine_desc *);
 extern void adjust_lowmem_bounds(void);
 extern enum reboot_mode reboot_mode;
@@ -1138,9 +1140,16 @@ void __init setup_arch(char **cmdline_p)
 	/* Memory may have been removed so recalculate the bounds. */
 	adjust_lowmem_bounds();
 
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	goya_earlyfb_before_paging();
+#endif
 	early_ioremap_reset();
 
 	paging_init(mdesc);
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+	goya_earlyfb_after_paging();
+	pr_info("goya: paging_init done\n");
+#endif
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)

@@ -1644,14 +1644,25 @@ void __init paging_init(const struct machine_desc *mdesc)
 {
 	void *zero_page;
 
+#ifdef CONFIG_ARM_GOYA_EFI_SKIP_LOW_128M
+#define GOYA_STEP(s) pr_info("goya: paging_init: " s "\n")
+	GOYA_STEP("start");
+#else
+#define GOYA_STEP(s) do { } while (0)
+#endif
 	prepare_page_table();
+	GOYA_STEP("prepare_page_table done");
 	map_lowmem();
+	GOYA_STEP("map_lowmem done");
 	memblock_set_current_limit(arm_lowmem_limit);
 	dma_contiguous_remap();
+	GOYA_STEP("dma_contiguous_remap done");
 	early_fixmap_shutdown();
 	devicemaps_init(mdesc);
+	GOYA_STEP("devicemaps_init done");
 	kmap_init();
 	tcm_init();
+	GOYA_STEP("kmap/tcm done");
 
 	top_pmd = pmd_off_k(0xffff0000);
 
@@ -1659,6 +1670,7 @@ void __init paging_init(const struct machine_desc *mdesc)
 	zero_page = early_alloc(PAGE_SIZE);
 
 	bootmem_init();
+	GOYA_STEP("bootmem_init done");
 
 	empty_zero_page = virt_to_page(zero_page);
 	__flush_dcache_page(NULL, empty_zero_page);

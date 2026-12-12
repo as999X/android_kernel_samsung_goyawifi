@@ -843,6 +843,8 @@ static void ci_get_otg_capable(struct ci_hdrc *ci)
 {
 	if (ci->platdata->flags & CI_HDRC_DUAL_ROLE_NOT_OTG)
 		ci->is_otg = false;
+	else if (ci->platdata->flags & CI_HDRC_FORCE_DUAL_ROLE)
+		ci->is_otg = true;
 	else
 		ci->is_otg = (hw_read(ci, CAP_DCCPARAMS,
 				DCCPARAMS_DC | DCCPARAMS_HC)
