@@ -68,6 +68,8 @@ obj-$(CONFIG_OF)		+= devtree.o
 obj-$(CONFIG_ARM_SAMSUNG_PXA_BOOTFIXUP)	+= samsung_pxa_bootfixup.o
 obj-$(CONFIG_CRASH_DUMP)	+= crash_dump.o
 obj-$(CONFIG_SWP_EMULATE)	+= swp_emulate.o
+obj-$(CONFIG_ARM_V8_INSN_EMULATE) += v8emu.o
+CFLAGS_v8emu.o		:= -Wno-unused-label -Wno-declaration-after-statement -Wno-unused-function
 CFLAGS_swp_emulate.o		:= -Wa,-march=armv7-a
 obj-$(CONFIG_HAVE_HW_BREAKPOINT)	+= hw_breakpoint.o
 

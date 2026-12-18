@@ -712,6 +712,19 @@ config ARM_VIRT_EXT
 	  use of this feature.  Refer to Documentation/arm/Booting for
 	  details.
 
+config ARM_V8_INSN_EMULATE
+	bool "Emulate ARMv7VE/ARMv8 AArch32 user instructions (SDIV/UDIV, VFPv4 FMA, FP/NEON-ARMv8)"
+	depends on CPU_V7 && VFP && VFPv3 && NEON
+	help
+	  Emulates, for user space, the instructions that a Cortex-A9 lacks but
+	  that 32-bit code built for Cortex-A53 uses: SDIV/UDIV, VFMA/VFMS/VFNMA/VFNMS
+	  (scalar and NEON), VRINT*, VCVT{A,N,P,M}, VSEL and VMAXNM/VMINNM.
+	  Results are bit-exact with ARMv8 hardware, including FPSCR flags.
+	  Used to run Samsung One UI 32-bit libraries on the PXA986 (goyawifi).
+	  /proc/v8emu shows the counts; "v8emu=off" on the command line disables it.
+
+	  If unsure, say N.
+
 config SWP_EMULATE
 	bool "Emulate SWP/SWPB instructions" if !SMP
 	depends on CPU_V7
