@@ -226,8 +226,10 @@
 			enable-gpios = <&gpio 98 GPIO_ACTIVE_LOW>;
 			extcon = <&muic>;
 			monitored-battery = <&battery>;
-			summit,dcp-input-current-microamp = <500000>;
-			summit,fast-charge-current-microamp = <500000>;
+			/* wall charger (DCP) only; USB ports stay at 500 mA. 1200 mA is the SMB328 maximum,
+			 * input current is still limited by AICL at 4.25 V on weak chargers */
+			summit,dcp-input-current-microamp = <1200000>;
+			summit,fast-charge-current-microamp = <1200000>;
 			summit,float-voltage-microvolt = <4320000>;
 		};
 	};
