@@ -44,6 +44,9 @@
 
 #define SMB328_POLL_INTERVAL		(2 * HZ)
 #define SMB328_SAFETY_TIMEOUT		(6 * 60 * 60 * HZ)
+#define SMB328_SAFETY_REST		(30 * 60 * HZ)
+#define SMB328_FAULT_POLLS		2	/* 2 polls = 4 s */
+#define SMB328_FULL_MARGIN_UV		100000
 
 #define SMB328_DEFAULT_FLOAT_UV		4320000
 #define SMB328_OVP_LIMIT_UV		4400000
@@ -82,6 +85,8 @@ struct smb328_charger {
 	int fast_ua;
 	int last_error;
 	unsigned long session_start;
+	unsigned long rest_until;
+	int fault_polls;
 };
 
 static int smb328_read(struct smb328_charger *chg, u8 reg)
@@ -338,6 +343,7 @@ static void smb328_update(struct smb328_charger *chg)
 	if (!online) {
 		chg->expired = false;
 		chg->session_start = 0;
+		chg->fault_polls = 0;
 	}
 
 	chg->online = online;
@@ -360,9 +366,22 @@ static void smb328_update(struct smb328_charger *chg)
 	else if (temp_deci >= SMB328_TEMP_LOW_RECOV_DECI)
 		chg->cold = false;
 
-	if (online &&
-	    time_after(jiffies, chg->session_start + SMB328_SAFETY_TIMEOUT))
+	/*
+	 * Safety timer: after 6 h of one session, rest for 30 min, then start a
+	 * new session by itself (no need to unplug).  The rest is a planned
+	 * pause, not a fault, so it is reported with health GOOD.
+	 */
+	if (online && !chg->expired &&
+	    time_after(jiffies, chg->session_start + SMB328_SAFETY_TIMEOUT)) {
 		chg->expired = true;
+		chg->rest_until = jiffies + SMB328_SAFETY_REST;
+		dev_info(chg->dev, "6 h charge session ended, resting 30 min\n");
+	} else if (online && chg->expired &&
+		   time_after(jiffies, chg->rest_until)) {
+		chg->expired = false;
+		chg->session_start = jiffies;
+		dev_info(chg->dev, "rest over, charging resumed\n");
+	}
 
 	fault = smb328_read(chg, SMB328_IRQ_STATUS_C);
 	if (fault < 0) {
@@ -388,20 +407,31 @@ static void smb328_update(struct smb328_charger *chg)
 		}
 	}
 
+	/*
+	 * A charger fault must last SMB328_FAULT_POLLS polls before it is
+	 * reported: while a cable is pulled out, VBUS collapses before the
+	 * cable is seen as gone, and a one-poll fault made One UI show
+	 * "Unable to charge" on every unplug.  The chip still stops charging
+	 * by itself during a real fault.
+	 */
+	if (online && (fault & SMB328_IRQ_C_FAULT_MASK))
+		chg->fault_polls++;
+	else
+		chg->fault_polls = 0;
+
 	if (chg->hot)
 		chg->health = POWER_SUPPLY_HEALTH_OVERHEAT;
 	else if (chg->cold)
 		chg->health = POWER_SUPPLY_HEALTH_COLD;
-	else if (online && (fault & SMB328_IRQ_C_FAULT_MASK))
+	else if (chg->fault_polls >= SMB328_FAULT_POLLS)
 		chg->health = POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
-	else if (chg->expired)
-		chg->health = POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
 	else if (online && (fault & SMB328_IRQ_C_WATCHDOG))
 		chg->health = POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
 	else
 		chg->health = POWER_SUPPLY_HEALTH_GOOD;
 
 	on = online && chg->health == POWER_SUPPLY_HEALTH_GOOD &&
+	     !chg->expired && !chg->fault_polls &&
 	     voltage_uv < SMB328_OVP_LIMIT_UV;
 
 	ret = smb328_set_enable(chg, on);
@@ -416,6 +446,10 @@ static void smb328_update(struct smb328_charger *chg)
 
 	if (!online) {
 		chg->status = POWER_SUPPLY_STATUS_DISCHARGING;
+		chg->charge_type = POWER_SUPPLY_CHARGE_TYPE_NONE;
+	} else if (!on && chg->expired &&
+		   voltage_uv >= chg->float_uv - SMB328_FULL_MARGIN_UV) {
+		chg->status = POWER_SUPPLY_STATUS_FULL;
 		chg->charge_type = POWER_SUPPLY_CHARGE_TYPE_NONE;
 	} else if (!on) {
 		chg->status = POWER_SUPPLY_STATUS_NOT_CHARGING;
