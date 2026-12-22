@@ -331,6 +331,15 @@ static int pm80x_rtc_probe(struct platform_device *pdev)
 	/* 1s alarm resolution cannot emulate UIE without rollover races */
 	info->rtc_dev->uie_unsupported = 1;
 
+	/*
+	 * The wakeup flag must be set BEFORE the RTC is registered: alarmtimer
+	 * picks its RTC at registration time and ignores one whose parent is
+	 * not wakeup-capable.  Without this CLOCK_BOOTTIME_ALARM does not
+	 * exist, Android's wake alarms fail and com.android.bluetooth aborts
+	 * in alarm_new_internal().
+	 */
+	device_init_wakeup(&pdev->dev, 1);
+
 	ret = rtc_register_device(info->rtc_dev);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to register RTC device: %d\n", ret);
@@ -346,10 +355,9 @@ static int pm80x_rtc_probe(struct platform_device *pdev)
 	/* remember whether this power up is caused by PMIC RTC or not */
 	info->rtc_dev->dev.platform_data = &pdata->rtc_wakeup;
 
-	device_init_wakeup(&pdev->dev, 1);
-
 	return 0;
 out_rtc:
+	device_init_wakeup(&pdev->dev, 0);
 	pm80x_free_irq(chip, info->irq, info);
 out:
 	return ret;
