@@ -121,7 +121,14 @@ static struct dentry *proc_mount(struct file_system_type *fs_type,
 			return ERR_PTR(-EPERM);
 	}
 
-	sb = sget(fs_type, proc_test_super, proc_set_super, flags, ns);
+	/*
+	 * The superblock belongs to the user namespace that owns the pid
+	 * namespace, as mount_ns() has it. With sget() it belongs to whoever
+	 * created the pid namespace, and mounting /proc from inside a container
+	 * with its own user namespace fails with -EBUSY.
+	 */
+	sb = sget_userns(fs_type, proc_test_super, proc_set_super, flags,
+			 ns->user_ns, ns);
 	if (IS_ERR(sb))
 		return ERR_CAST(sb);
 
