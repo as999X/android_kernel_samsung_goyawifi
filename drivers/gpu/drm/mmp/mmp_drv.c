@@ -139,6 +139,16 @@ static int mmp_drm_open(struct drm_device *drm, struct drm_file *file)
 	return 0;
 }
 
+/*
+ * Mesa picks its display driver by the DRM driver's name.  Old Mesa (17-18, no
+ * kmsro) knows no "mmp-drm", but its "imx-drm" entry does what this SoC needs:
+ * render with etnaviv, scan out from dumb buffers of this device.
+ * mmp_drm.name=imx-drm on the command line selects it.
+ */
+static char *mmp_drm_name = "mmp-drm";
+module_param_named(name, mmp_drm_name, charp, 0444);
+MODULE_PARM_DESC(name, "driver name reported to user space (e.g. imx-drm for old Mesa)");
+
 static struct drm_driver mmp_drm_driver = {
 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_PRIME |
 			   DRIVER_ATOMIC,
