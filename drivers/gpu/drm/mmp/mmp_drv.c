@@ -197,6 +197,7 @@ static int mmp_drm_bind(struct device *dev)
 		return -ENOMEM;
 
 	drm = &priv->drm;
+	mmp_drm_driver.name = mmp_drm_name;
 	ret = drm_dev_init(drm, &mmp_drm_driver, dev);
 	if (ret) {
 		kfree(priv);
