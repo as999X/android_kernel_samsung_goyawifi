@@ -156,7 +156,9 @@
 #define ICU_INT_CONF(n)			((n) << 2)
 #define ICU_INT_CONF_AP_INT		BIT(6)
 #define ICU_INT_CONF_IRQ		BIT(4)
-#define ICU_SPI_COUNT			96
+#define ICU_SPI_COUNT			64	/* 0x100 and up are other registers */
+#define ICU_GBL_INT_MSK(cpu)		((cpu) ? 0x144 : 0x114)
+#define ICU_GBL_IRQ_FIQ_MSK		0x3
 #define ICU_SPI_GPIO_EDGE		50
 
 /* GIC Distributor */
@@ -257,6 +259,20 @@ static void pxa988_icu_mirror_gic(bool arm_gpio_edge)
 
 		writel_relaxed(val, icu_base + ICU_INT_CONF(i));
 	}
+}
+
+/*
+ * The ICU can drive nIRQ of a core next to the GIC. That is wanted only while
+ * the core sleeps with its GIC outputs masked in the APMU. If it stays open in
+ * a running core, a level interrupt that the GIC has masked (every threaded
+ * one, such as the PMIC with the power key) raises nIRQ for ever, the GIC
+ * answers 1023 and the core is stuck.
+ */
+static void pxa988_icu_core_output(unsigned int cpu, bool on)
+{
+	writel_relaxed(on ? 0 : ICU_GBL_IRQ_FIQ_MSK,
+		       icu_base + ICU_GBL_INT_MSK(cpu));
+	readl_relaxed(icu_base + ICU_GBL_INT_MSK(cpu));
 }
 
 static void core_enter_coherency(void)
@@ -483,6 +499,7 @@ int pxa988_enter_lowpower(enum pxa988_lpm_state state)
 	pxa988_set_pmu(cpu, last_man ? cluster_state : PXA988_LPM_C2, last_man);
 	if (!last_man)
 		pxa988_icu_mirror_gic(false);
+	pxa988_icu_core_output(cpu, true);
 	raw_spin_unlock(&pxa988_lpm_lock);
 
 	cpu_pm_enter();
@@ -494,6 +511,8 @@ int pxa988_enter_lowpower(enum pxa988_lpm_state state)
 
 	if (state == PXA988_LPM_D2_UDR)
 		outer_resume();
+
+	pxa988_icu_core_output(cpu, false);
 
 	raw_spin_lock(&pxa988_lpm_lock);
 	if (mp_lpm_armed) {
