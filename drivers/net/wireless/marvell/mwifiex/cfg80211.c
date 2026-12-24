@@ -4385,7 +4385,8 @@ int mwifiex_register_cfg80211(struct mwifiex_adapter *adapter)
 				    NL80211_PROBE_RESP_OFFLOAD_SUPPORT_WPS2 |
 				    NL80211_PROBE_RESP_OFFLOAD_SUPPORT_P2P;
 
-	wiphy->max_sched_scan_reqs = 1;
+	/* SD8777 uses the legacy scan and refuses scheduled ones */
+	wiphy->max_sched_scan_reqs = adapter->sd8777_legacy_txpd ? 0 : 1;
 	wiphy->max_sched_scan_ssids = MWIFIEX_MAX_SSID_LIST_LENGTH;
 	wiphy->max_sched_scan_ie_len = MWIFIEX_MAX_VSIE_LEN;
 	wiphy->max_match_sets = MWIFIEX_MAX_SSID_LIST_LENGTH;

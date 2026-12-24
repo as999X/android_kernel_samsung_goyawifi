@@ -57,6 +57,8 @@
 			GPIO35 AF0	/* SENSOR_I2C_SCL */
 			GPIO36 AF0	/* SENSOR_I2C_SDA */
 		>;
+		/* in parallel with the board's own pull-ups, where fitted */
+		pinctrl-single,bias-pullup = <PULL_UP PULL_UP PULL_NONE PULL_MASK>;
 		pinctrl-single,low-power-mode = <LPM_DRIVE_HIGH LPM_MASK>;
 	};
 

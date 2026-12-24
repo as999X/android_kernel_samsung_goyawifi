@@ -26,6 +26,8 @@
 #define CREATE_TRACE_POINTS
 
 #include <linux/memblock.h>
+#include <linux/buffer_head.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/mm.h>
 #include <linux/mutex.h>
@@ -433,6 +435,7 @@ struct page *cma_alloc(struct cma *cma, size_t count, unsigned int align,
 	size_t i;
 	struct page *page = NULL;
 	int ret = -ENOMEM;
+	int tries = 0;
 
 	if (!cma || !cma->count)
 		return NULL;
@@ -458,6 +461,18 @@ struct page *cma_alloc(struct cma *cma, size_t count, unsigned int align,
 				offset);
 		if (bitmap_no >= bitmap_maxno) {
 			mutex_unlock(&cma->lock);
+			/*
+			 * Every free range had a page in use. That is mostly
+			 * short: a buffer head held by a CPU's LRU, or I/O in
+			 * flight. Drop the former, give the latter time.
+			 */
+			if (ret == -EBUSY && tries < 5) {
+				invalidate_bh_lrus();
+				if (tries++)
+					msleep(20 << tries);
+				start = 0;
+				continue;
+			}
 			break;
 		}
 		bitmap_set(cma->bitmap, bitmap_no, bitmap_count);

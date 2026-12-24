@@ -339,6 +339,14 @@ static int i2c_gpio_probe(struct platform_device *pdev)
 
 	bit_data->data = priv;
 
+	/* Both lines are released here, so a low level is a wiring or power fault */
+	if (bit_data->getscl) {
+		udelay(100);
+		if (!i2c_gpio_getscl(priv) || !i2c_gpio_getsda(priv))
+			dev_warn(dev, "idle bus is not high: SCL %d, SDA %d\n",
+				 i2c_gpio_getscl(priv), i2c_gpio_getsda(priv));
+	}
+
 	adap->owner = THIS_MODULE;
 	if (np)
 		strlcpy(adap->name, dev_name(dev), sizeof(adap->name));

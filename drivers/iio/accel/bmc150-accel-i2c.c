@@ -25,8 +25,69 @@
 #include <linux/module.h>
 #include <linux/acpi.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/delay.h>
 
 #include "bmc150-accel.h"
+
+/* Power the sensor; optional, boards without a "vdd" supply are unchanged. */
+static void bmc150_accel_vdd_off(void *vdd)
+{
+	regulator_disable(vdd);
+}
+
+/*
+ * A chip that lost its bus state keeps the lines busy until it loses power.
+ * Nothing on the bus answers in that case, so cut the supply once and retry.
+ */
+static int bmc150_accel_power_up(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	struct regulator *vdd;
+	int ret;
+
+	vdd = devm_regulator_get_optional(dev, "vdd");
+	if (IS_ERR(vdd))
+		return PTR_ERR(vdd) == -EPROBE_DEFER ? -EPROBE_DEFER : 0;
+
+	ret = regulator_enable(vdd);
+	if (ret)
+		return ret;
+	msleep(5);
+
+	ret = i2c_smbus_read_byte_data(client, 0x00);
+	if (ret < 0) {
+		dev_info(dev, "no answer (%d), power cycling the sensor\n", ret);
+		regulator_disable(vdd);
+		msleep(50);
+		ret = regulator_enable(vdd);
+		if (ret)
+			return ret;
+		msleep(10);
+		ret = i2c_smbus_read_byte_data(client, 0x00);
+	}
+	if (ret < 0) {
+		static const u8 other[] = { 0x10, 0x11, 0x19, 0x1d, 0x1e, 0x28 };
+		int i;
+
+		dev_err(dev, "sensor does not answer (%d)\n", ret);
+		/* tell a different chip from a dead bus in the log */
+		for (i = 0; i < ARRAY_SIZE(other); i++) {
+			union i2c_smbus_data v;
+
+			if (!i2c_smbus_xfer(client->adapter, other[i], 0,
+					    I2C_SMBUS_READ, 0,
+					    I2C_SMBUS_BYTE, &v))
+				dev_info(dev, "address 0x%02x answers\n",
+					 other[i]);
+		}
+		regulator_disable(vdd);
+		return -ENODEV;
+	}
+	dev_info(dev, "chip id 0x%02x\n", ret);
+
+	return devm_add_action_or_reset(dev, bmc150_accel_vdd_off, vdd);
+}
 
 static int bmc150_accel_probe(struct i2c_client *client,
 			      const struct i2c_device_id *id)
@@ -37,6 +98,11 @@ static int bmc150_accel_probe(struct i2c_client *client,
 		i2c_check_functionality(client->adapter, I2C_FUNC_I2C) ||
 		i2c_check_functionality(client->adapter,
 					I2C_FUNC_SMBUS_READ_I2C_BLOCK);
+	int ret;
+
+	ret = bmc150_accel_power_up(client);
+	if (ret)
+		return ret;
 
 	regmap = devm_regmap_init_i2c(client, &bmc150_regmap_conf);
 	if (IS_ERR(regmap)) {
@@ -98,6 +164,7 @@ static struct i2c_driver bmc150_accel_driver = {
 		.of_match_table = bmc150_accel_of_match,
 		.acpi_match_table = ACPI_PTR(bmc150_accel_acpi_match),
 		.pm	= &bmc150_accel_pm_ops,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.probe		= bmc150_accel_probe,
 	.remove		= bmc150_accel_remove,
