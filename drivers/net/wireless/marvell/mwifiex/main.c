@@ -33,6 +33,23 @@ module_param(debug_mask, uint, 0);
 MODULE_PARM_DESC(debug_mask, "bitmap for debug flags");
 
 const char driver_version[] = "mwifiex " VERSION " (%s) ";
+/* goya: the chip only knows a generic address (the same in every tablet); the
+ * real one is in EFS. It has to be the permanent address, not one set later:
+ * NetworkManager goes back to the permanent one on every connection, which
+ * resets the interface and throws the scan results away.
+ */
+static char *mac_addr;
+module_param(mac_addr, charp, 0);
+MODULE_PARM_DESC(mac_addr, "permanent address, xx:xx:xx:xx:xx:xx");
+
+void mwifiex_goya_perm_addr(struct mwifiex_adapter *adapter)
+{
+	u8 a[ETH_ALEN];
+
+	if (mac_addr && mac_pton(mac_addr, a) && is_valid_ether_addr(a))
+		ether_addr_copy(adapter->perm_addr, a);
+}
+
 static char *cal_data_cfg;
 module_param(cal_data_cfg, charp, 0);
 

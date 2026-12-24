@@ -1615,6 +1615,7 @@ int mwifiex_ret_get_hw_spec(struct mwifiex_private *priv,
 		    le16_to_cpu(hw_spec->version));
 
 	ether_addr_copy(priv->adapter->perm_addr, hw_spec->permanent_addr);
+	mwifiex_goya_perm_addr(priv->adapter);
 	adapter->region_code = le16_to_cpu(hw_spec->region_code);
 
 	for (i = 0; i < MWIFIEX_MAX_REGION_CODE; i++)
