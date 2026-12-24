@@ -149,6 +149,10 @@ static char *mmp_drm_name = "mmp-drm";
 module_param_named(name, mmp_drm_name, charp, 0444);
 MODULE_PARM_DESC(name, "driver name reported to user space (e.g. imx-drm for old Mesa)");
 
+extern bool mmp_fake_cursor;
+module_param_named(fake_cursor, mmp_fake_cursor, bool, 0444);
+MODULE_PARM_DESC(fake_cursor, "accept hardware cursor calls and show nothing (for Mir)");
+
 static struct drm_driver mmp_drm_driver = {
 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_PRIME |
 			   DRIVER_ATOMIC,

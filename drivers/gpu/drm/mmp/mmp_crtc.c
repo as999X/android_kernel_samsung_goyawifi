@@ -512,7 +512,27 @@ static int mmp_crtc_page_flip(struct drm_crtc *crtc,
 	return ret;
 }
 
+/*
+ * The LCD controller's cursor layer is not driven.  Some compositors (Mir)
+ * treat a failing cursor ioctl as fatal instead of drawing the pointer
+ * themselves: mmp_drm.fake_cursor=1 accepts the cursor calls and shows nothing.
+ */
+bool mmp_fake_cursor;
+
+static int mmp_crtc_cursor_set(struct drm_crtc *crtc, struct drm_file *file,
+			       uint32_t handle, uint32_t width, uint32_t height)
+{
+	return mmp_fake_cursor ? 0 : -ENXIO;
+}
+
+static int mmp_crtc_cursor_move(struct drm_crtc *crtc, int x, int y)
+{
+	return mmp_fake_cursor ? 0 : -EFAULT;
+}
+
 static const struct drm_crtc_funcs mmp_crtc_funcs = {
+	.cursor_set = mmp_crtc_cursor_set,
+	.cursor_move = mmp_crtc_cursor_move,
 	.set_config = drm_atomic_helper_set_config,
 	.page_flip = mmp_crtc_page_flip,
 	.destroy = drm_crtc_cleanup,
