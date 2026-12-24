@@ -95,6 +95,8 @@
 			arm,tag-latency = <2 1 1>;
 			arm,standby-mode = <1>;
 			arm,dynamic-clock-gating = <1>;
+			/* uncached reads and writes must never meet old lines (GPU, display, DMA) */
+			arm,shared-override;
 		};
 
 		scu@d1dfe000 {
