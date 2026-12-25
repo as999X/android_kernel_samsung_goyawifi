@@ -354,6 +354,21 @@ restart:	adr	r0, LC0
 		sub	sp, sp, r5
 #endif
 
+		/*
+		 * What the first loader said about this start. The usual stack
+		 * lies inside the tail of a large appended tree: use the free
+		 * memory below the place of the kernel for a moment.
+		 */
+		mov	r5, sp
+		sub	sp, r4, #0x100
+		bic	sp, sp, #7
+		stmfd	sp!, {r0-r3, ip, lr}
+		mov	r0, r8
+		mov	r1, r6
+		bl	goya_tell
+		ldmfd	sp!, {r0-r3, ip, lr}
+		mov	sp, r5
+
 		mov	r8, r6			@ use the appended device tree
 
 		/*

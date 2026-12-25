@@ -26,6 +26,14 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/of.h>
+#include <linux/workqueue.h>
+
+/*
+ * The contact bounces: one press can arrive as press, release, press, release
+ * within a few ms, and the second one switches the screen off again. A press is
+ * reported at once, a release only after the key stayed released this long.
+ */
+#define PM800_ONKEY_SETTLE_MS		40
 
 #define PM800_LONG_ONKEY_EN		(1 << 0)
 #define PM800_LONG_KEY_DELAY		(8)	/* 1 .. 16 seconds */
@@ -37,8 +45,24 @@ struct pm80x_onkey_info {
 	struct input_dev *idev;
 	struct pm80x_chip *pm80x;
 	struct regmap *map;
+	struct delayed_work release;
 	int irq;
 };
+
+static void pm80x_onkey_release(struct work_struct *work)
+{
+	struct pm80x_onkey_info *info =
+		container_of(to_delayed_work(work), struct pm80x_onkey_info,
+			     release);
+	unsigned int val;
+
+	if (!regmap_read(info->map, PM800_STATUS_1, &val) &&
+	    (val & PM800_ONKEY_STS1))
+		return;	/* down again, its interrupt is on the way or was seen */
+
+	input_report_key(info->idev, KEY_POWER, 0);
+	input_sync(info->idev);
+}
 
 /* 88PM80x gives us an interrupt when ONKEY is held */
 static irqreturn_t pm80x_onkey_handler(int irq, void *data)
@@ -54,8 +78,14 @@ static irqreturn_t pm80x_onkey_handler(int irq, void *data)
 	}
 	val &= PM800_ONKEY_STS1;
 
-	input_report_key(info->idev, KEY_POWER, val);
-	input_sync(info->idev);
+	if (val) {
+		cancel_delayed_work_sync(&info->release);
+		input_report_key(info->idev, KEY_POWER, 1);
+		input_sync(info->idev);
+	} else {
+		mod_delayed_work(system_wq, &info->release,
+				 msecs_to_jiffies(PM800_ONKEY_SETTLE_MS));
+	}
 
 	return IRQ_HANDLED;
 }
@@ -75,6 +105,7 @@ static int pm80x_onkey_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	info->pm80x = chip;
+	INIT_DELAYED_WORK(&info->release, pm80x_onkey_release);
 
 	info->irq = platform_get_irq(pdev, 0);
 	if (info->irq < 0) {
@@ -133,6 +164,7 @@ static int pm80x_onkey_probe(struct platform_device *pdev)
 
 out_irq:
 	pm80x_free_irq(info->pm80x, info->irq, info);
+	cancel_delayed_work_sync(&info->release);
 out_reg:
 	input_free_device(info->idev);
 out:
@@ -145,6 +177,7 @@ static int pm80x_onkey_remove(struct platform_device *pdev)
 	struct pm80x_onkey_info *info = platform_get_drvdata(pdev);
 
 	pm80x_free_irq(info->pm80x, info->irq, info);
+	cancel_delayed_work_sync(&info->release);
 	input_unregister_device(info->idev);
 	kfree(info);
 	return 0;
