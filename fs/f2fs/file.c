@@ -3240,6 +3240,13 @@ int f2fs_pin_file_control(struct inode *inode, bool inc)
 	struct f2fs_inode_info *fi = F2FS_I(inode);
 	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
 
+	/*
+	 * A swap file in use must stay where it is for good: the swap code
+	 * writes to the blocks that it found at swapon.
+	 */
+	if (IS_SWAPFILE(inode))
+		return 0;
+
 	/* Use i_gc_failures for normal file as a risk signal. */
 	if (inc)
 		f2fs_i_gc_failures_write(inode,

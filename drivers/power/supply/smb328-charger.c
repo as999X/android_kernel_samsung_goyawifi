@@ -84,6 +84,7 @@ struct smb328_charger {
 	int input_ua;
 	int fast_ua;
 	int last_error;
+	unsigned int read_errors;	/* in a row */
 	unsigned long session_start;
 	unsigned long rest_until;
 	int fault_polls;
@@ -473,9 +474,19 @@ static void smb328_update(struct smb328_charger *chg)
 		chg->health = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
 
 	chg->last_error = 0;
+	chg->read_errors = 0;
 	return;
 
 fail:
+	/*
+	 * One read that went wrong (the bus is bit-banged, and VBUS falls while
+	 * the cable is pulled) is not a broken charger: keep what was known
+	 * until it fails three times in a row.
+	 */
+	if (++chg->read_errors < 3) {
+		chg->last_error = ret;
+		return;
+	}
 	smb328_set_enable(chg, false);
 	chg->configured = false;
 	chg->last_error = ret;

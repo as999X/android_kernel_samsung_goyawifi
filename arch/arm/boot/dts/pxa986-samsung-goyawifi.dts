@@ -837,3 +837,17 @@
 &watchdog {
 	status = "okay";
 };
+
+/*
+ * SM-T111: while GPIO 33 is high the accelerometer does not answer at its
+ * address (seen on the tablet: low -> readings, high -> no chip). Low before
+ * the sensor's driver starts; the SM-T110 does not mind.
+ */
+&gpio {
+	accel-select {
+		gpio-hog;
+		gpios = <33 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "accel-select";
+	};
+};
