@@ -2989,6 +2989,39 @@ static ssize_t mem_cgroup_force_empty_write(struct kernfs_open_file *of,
 	return mem_cgroup_force_empty(memcg) ?: nbytes;
 }
 
+static u64 mem_cgroup_swap_disk_read(struct cgroup_subsys_state *css,
+				     struct cftype *cft)
+{
+	return mem_cgroup_from_css(css)->swap_disk;
+}
+
+static int mem_cgroup_swap_disk_write(struct cgroup_subsys_state *css,
+				      struct cftype *cft, u64 val)
+{
+	WRITE_ONCE(mem_cgroup_from_css(css)->swap_disk, !!val);
+	return 0;
+}
+
+/* bytes of anonymous memory to push out now */
+static int mem_cgroup_swapout_write(struct cgroup_subsys_state *css,
+				    struct cftype *cft, u64 val)
+{
+	struct mem_cgroup *memcg = mem_cgroup_from_css(css);
+	unsigned long nr = min_t(u64, val >> PAGE_SHIFT, totalram_pages);
+
+	if (mem_cgroup_is_root(memcg))
+		return -EINVAL;
+	while (nr) {
+		unsigned long n = mem_cgroup_swapout_anon(memcg, min(nr, 256UL));
+
+		if (!n || signal_pending(current))
+			break;
+		nr -= min(nr, n);
+		cond_resched();
+	}
+	return 0;
+}
+
 static u64 mem_cgroup_hierarchy_read(struct cgroup_subsys_state *css,
 				     struct cftype *cft)
 {
@@ -4299,6 +4332,15 @@ static struct cftype mem_cgroup_legacy_files[] = {
 	{
 		.name = "force_empty",
 		.write = mem_cgroup_force_empty_write,
+	},
+	{
+		.name = "swap_disk",
+		.read_u64 = mem_cgroup_swap_disk_read,
+		.write_u64 = mem_cgroup_swap_disk_write,
+	},
+	{
+		.name = "swapout",
+		.write_u64 = mem_cgroup_swapout_write,
 	},
 	{
 		.name = "use_hierarchy",

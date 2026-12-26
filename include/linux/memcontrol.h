@@ -225,6 +225,9 @@ struct mem_cgroup {
 	 */
 	bool use_hierarchy;
 
+	/* memory.swap_disk: pages go to swap on a disk, not to zram */
+	bool swap_disk;
+
 	/*
 	 * Should the OOM killer kill all belonging tasks, had it kill one?
 	 */

@@ -453,6 +453,8 @@ extern swp_entry_t get_swap_page(struct page *page);
 extern void put_swap_page(struct page *page, swp_entry_t entry);
 extern swp_entry_t get_swap_page_of_type(int);
 extern int get_swap_pages(int n, swp_entry_t swp_entries[], int entry_size);
+extern bool get_disk_swap_page(swp_entry_t *entry);
+extern unsigned long mem_cgroup_swapout_anon(struct mem_cgroup *memcg, unsigned long nr_pages);
 extern int add_swap_count_continuation(swp_entry_t, gfp_t);
 extern void swap_shmem_alloc(swp_entry_t);
 extern int swap_duplicate(swp_entry_t);

@@ -950,6 +950,34 @@ static unsigned long scan_swap_map(struct swap_info_struct *si,
 
 }
 
+/*
+ * One page from a swap area that is on a disk, for groups with
+ * memory.swap_disk = 1. zram (SWP_SYNCHRONOUS_IO) is passed over.
+ */
+bool get_disk_swap_page(swp_entry_t *entry)
+{
+	unsigned int type;
+
+	if (atomic_long_dec_return(&nr_swap_pages) < 0)
+		goto none;
+	for (type = 0; type < READ_ONCE(nr_swapfiles); type++) {
+		struct swap_info_struct *si = READ_ONCE(swap_info[type]);
+		int n = 0;
+
+		if (!si || si->flags & SWP_SYNCHRONOUS_IO)
+			continue;
+		spin_lock(&si->lock);
+		if (si->flags & SWP_WRITEOK && si->highest_bit)
+			n = scan_swap_map_slots(si, SWAP_HAS_CACHE, 1, entry);
+		spin_unlock(&si->lock);
+		if (n)
+			return true;
+	}
+none:
+	atomic_long_inc(&nr_swap_pages);
+	return false;
+}
+
 int get_swap_pages(int n_goal, swp_entry_t swp_entries[], int entry_size)
 {
 	unsigned long size = swap_entry_size(entry_size);

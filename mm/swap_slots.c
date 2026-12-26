@@ -320,6 +320,12 @@ swp_entry_t get_swap_page(struct page *page)
 		goto out;
 	}
 
+#ifdef CONFIG_MEMCG
+	if (page->mem_cgroup && READ_ONCE(page->mem_cgroup->swap_disk) &&
+	    get_disk_swap_page(&entry))
+		goto out;
+#endif
+
 	/*
 	 * Preemption is allowed here, because we may sleep
 	 * in refill_swap_slots_cache().  But it is safe, because

@@ -100,6 +100,9 @@ struct scan_control {
 	/* One of the zones is ready for compaction */
 	unsigned int compaction_ready:1;
 
+	/* memory.swapout: only anonymous pages, page cache stays */
+	unsigned int anon_only:1;
+
 	/* Allocation order */
 	s8 order;
 
@@ -2293,6 +2296,11 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 		goto out;
 	}
 
+	if (sc->anon_only) {
+		scan_balance = SCAN_ANON;
+		goto out;
+	}
+
 	/*
 	 * Global reclaim will swap to prevent OOM even with no
 	 * swappiness, but memcg users want to use this knob to
@@ -3350,6 +3358,35 @@ unsigned long try_to_free_mem_cgroup_pages(struct mem_cgroup *memcg,
 }
 #endif
 
+#ifdef CONFIG_MEMCG
+/*
+ * Push anonymous pages of a group into swap. The page cache of the group is
+ * left alone: libraries are charged to whoever touched them first, and other
+ * programs, the one on the screen too, run from the same pages.
+ */
+unsigned long mem_cgroup_swapout_anon(struct mem_cgroup *memcg, unsigned long nr_pages)
+{
+	unsigned int noreclaim_flag;
+	unsigned long nr;
+	struct scan_control sc = {
+		.nr_to_reclaim = max(nr_pages, SWAP_CLUSTER_MAX),
+		.gfp_mask = GFP_HIGHUSER_MOVABLE,
+		.reclaim_idx = MAX_NR_ZONES - 1,
+		.target_mem_cgroup = memcg,
+		.priority = DEF_PRIORITY,
+		.may_writepage = 1,
+		.may_unmap = 1,
+		.may_swap = 1,
+		.anon_only = 1,
+	};
+
+	noreclaim_flag = memalloc_noreclaim_save();
+	nr = do_try_to_free_pages(NODE_DATA(numa_node_id())->node_zonelists, &sc);
+	memalloc_noreclaim_restore(noreclaim_flag);
+	return nr;
+}
+#endif
+
 static void age_active_anon(struct pglist_data *pgdat,
 				struct scan_control *sc)
 {
@@ -3949,6 +3986,12 @@ int kswapd_run(int nid)
 		return 0;
 
 	pgdat->kswapd = kthread_run(kswapd, pgdat, "kswapd%d", nid);
+	/*
+	 * One more, so that zram compresses on both cores. Both sleep on the same
+	 * queue and are woken together; only the first is ever stopped.
+	 */
+	if (!IS_ERR(pgdat->kswapd) && num_possible_cpus() > 1)
+		kthread_run(kswapd, pgdat, "kswapd%d:1", nid);
 	if (IS_ERR(pgdat->kswapd)) {
 		/* failure at boot is fatal */
 		BUG_ON(system_state < SYSTEM_RUNNING);
