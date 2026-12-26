@@ -6,6 +6,7 @@
  * using standard power_supply and extcon interfaces.
  */
 
+#include <linux/delay.h>
 #include <linux/extcon.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -40,6 +41,7 @@
 #define SMB328_STAT_C_TERM_MASK		(BIT(6) | BIT(7))
 
 #define SMB328_IRQ_C_WATCHDOG		BIT(7)
+/* input voltage out of range (Samsung's driver calls both overvoltage); also set when the input is gone */
 #define SMB328_IRQ_C_FAULT_MASK		(BIT(1) | BIT(2))
 
 #define SMB328_POLL_INTERVAL		(2 * HZ)
@@ -71,6 +73,7 @@ struct smb328_charger {
 	u32 float_uv;
 
 	bool online;
+	bool input_bad;
 	bool hot;
 	bool cold;
 	bool expired;
@@ -313,6 +316,44 @@ static void smb328_update(struct smb328_charger *chg)
 	u32 target_in_ua;
 
 	smb328_detect_cable(chg, &online, &usb_type);
+
+	/*
+	 * The cable detector can go on reporting a cable after the supply is
+	 * gone.  One UI then showed "Unable to charge" until the next plug.
+	 * The charger chip knows: its input fault, asked again after clearing
+	 * old events, must be there for SMB328_FAULT_POLLS polls.  From then on
+	 * nothing is reported as connected; charging is off meanwhile, and it
+	 * starts as a new session when the input is good again.
+	 */
+	if (online) {
+		fault = smb328_read(chg, SMB328_IRQ_STATUS_C);
+		if (fault >= 0 && (fault & SMB328_IRQ_C_FAULT_MASK) &&
+		    i2c_smbus_write_byte_data(chg->client, SMB328_IRQ_CLEAR,
+					      0xff) >= 0) {
+			usleep_range(2000, 3000);
+			fault = smb328_read(chg, SMB328_IRQ_STATUS_C);
+		}
+		if (fault >= 0 && (fault & SMB328_IRQ_C_FAULT_MASK)) {
+			if (chg->fault_polls < SMB328_FAULT_POLLS)
+				chg->fault_polls++;
+		} else if (fault >= 0) {
+			chg->fault_polls = 0;
+		}
+	} else {
+		chg->fault_polls = 0;
+	}
+	if (chg->input_bad != (chg->fault_polls >= SMB328_FAULT_POLLS)) {
+		chg->input_bad = !chg->input_bad;
+		if (chg->input_bad)
+			dev_warn(chg->dev, "no usable input (irq C 0x%02x, status 0x%02x) with cable type %d: reported as unplugged\n",
+				 fault, smb328_read(chg, SMB328_STATUS_C), usb_type);
+		else
+			dev_info(chg->dev, "input is good again\n");
+	}
+	if (chg->input_bad) {
+		online = false;
+		usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	}
 	dedicated = online && (usb_type == POWER_SUPPLY_USB_TYPE_DCP);
 
 	ret = smb328_get_battery_info(chg, &temp_deci, &voltage_uv);
@@ -344,7 +385,6 @@ static void smb328_update(struct smb328_charger *chg)
 	if (!online) {
 		chg->expired = false;
 		chg->session_start = 0;
-		chg->fault_polls = 0;
 	}
 
 	chg->online = online;
@@ -408,24 +448,10 @@ static void smb328_update(struct smb328_charger *chg)
 		}
 	}
 
-	/*
-	 * A charger fault must last SMB328_FAULT_POLLS polls before it is
-	 * reported: while a cable is pulled out, VBUS collapses before the
-	 * cable is seen as gone, and a one-poll fault made One UI show
-	 * "Unable to charge" on every unplug.  The chip still stops charging
-	 * by itself during a real fault.
-	 */
-	if (online && (fault & SMB328_IRQ_C_FAULT_MASK))
-		chg->fault_polls++;
-	else
-		chg->fault_polls = 0;
-
 	if (chg->hot)
 		chg->health = POWER_SUPPLY_HEALTH_OVERHEAT;
 	else if (chg->cold)
 		chg->health = POWER_SUPPLY_HEALTH_COLD;
-	else if (chg->fault_polls >= SMB328_FAULT_POLLS)
-		chg->health = POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
 	else if (online && (fault & SMB328_IRQ_C_WATCHDOG))
 		chg->health = POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
 	else
