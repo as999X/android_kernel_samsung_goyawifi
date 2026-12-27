@@ -67,7 +67,13 @@ owner_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	struct sock *sk = skb_to_full_sk(skb);
 	struct net *net = xt_net(par);
 
-	if (!sk || !sk->sk_socket || !net_eq(net, sock_net(sk)))
+	/*
+	 * In INPUT and PREROUTING early demux may have attached a TIME_WAIT
+	 * socket. That is a much smaller object without sk_socket and
+	 * sk_callback_lock: reading them hits foreign memory.
+	 */
+	if (!sk || !sk_fullsock(sk) || !sk->sk_socket ||
+	    !net_eq(net, sock_net(sk)))
 		return (info->match ^ info->invert) == 0;
 	else if (info->match & info->invert & XT_OWNER_SOCKET)
 		/*
