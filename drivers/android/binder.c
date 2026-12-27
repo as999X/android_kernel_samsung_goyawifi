@@ -2898,6 +2898,9 @@ static bool binder_proc_transaction(struct binder_transaction *t,
 	binder_inner_proc_unlock(proc);
 	binder_node_unlock(node);
 
+	if (cgroup_freezing(proc->tsk))
+		freezer_request_thaw(proc->tsk);
+
 	return true;
 }
 

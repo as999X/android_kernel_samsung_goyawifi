@@ -51,6 +51,7 @@
 #include <linux/uaccess.h>
 
 #include <linux/errno.h>
+#include <linux/freezer.h>
 #include <linux/time.h>
 #include <linux/proc_fs.h>
 #include <linux/stat.h>
@@ -1084,6 +1085,9 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 	}
 
 	task->signal->oom_score_adj = oom_adj;
+	/* back from the background: a frozen program goes on */
+	if (oom_adj < 700 && cgroup_freezing(task))
+		freezer_request_thaw(task);
 	if (!legacy && has_capability_noaudit(current, CAP_SYS_RESOURCE))
 		task->signal->oom_score_adj_min = (short)oom_adj;
 	trace_oom_score_adj_update(task);

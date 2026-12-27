@@ -22,6 +22,7 @@
 #include <linux/freezer.h>
 #include <linux/seq_file.h>
 #include <linux/mutex.h>
+#include <linux/workqueue.h>
 
 /*
  * A cgroup is freezing if any FREEZING flags are set.  FREEZING_SELF is
@@ -43,9 +44,11 @@ enum freezer_state_flags {
 struct freezer {
 	struct cgroup_subsys_state	css;
 	unsigned int			state;
+	struct work_struct		thaw_work;
 };
 
 static DEFINE_MUTEX(freezer_mutex);
+static void freezer_thaw_work(struct work_struct *work);
 
 static inline struct freezer *css_freezer(struct cgroup_subsys_state *css)
 {
@@ -91,6 +94,7 @@ freezer_css_alloc(struct cgroup_subsys_state *parent_css)
 	if (!freezer)
 		return ERR_PTR(-ENOMEM);
 
+	INIT_WORK(&freezer->thaw_work, freezer_thaw_work);
 	return &freezer->css;
 }
 
@@ -324,6 +328,34 @@ static void freeze_cgroup(struct freezer *freezer)
 	while ((task = css_task_iter_next(&it)))
 		freeze_task(task);
 	css_task_iter_end(&it);
+}
+
+static void freezer_change_state(struct freezer *freezer, bool freeze);
+
+static void freezer_thaw_work(struct work_struct *work)
+{
+	struct freezer *freezer = container_of(work, struct freezer, thaw_work);
+
+	freezer_change_state(freezer, false);
+	css_put(&freezer->css);
+}
+
+/*
+ * Somebody needs a frozen program: a binder call to it, or a signal.  Without
+ * this the caller would hang and a killed program would keep its memory.
+ * May be called with spinlocks held.
+ */
+void freezer_request_thaw(struct task_struct *task)
+{
+	struct freezer *freezer;
+
+	rcu_read_lock();
+	freezer = task_freezer(task);
+	if ((freezer->state & CGROUP_FREEZING_SELF) &&
+	    css_tryget_online(&freezer->css) &&
+	    !queue_work(system_highpri_wq, &freezer->thaw_work))
+		css_put(&freezer->css);
+	rcu_read_unlock();
 }
 
 static void unfreeze_cgroup(struct freezer *freezer)

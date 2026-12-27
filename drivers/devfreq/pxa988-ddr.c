@@ -8,6 +8,7 @@
  */
 
 #include <linux/clk.h>
+#include <linux/cpufreq.h>
 #include <linux/devfreq.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
@@ -100,6 +101,16 @@ static int pxa988_ddr_get_dev_status(struct device *dev,
 	} else {
 		stat->total_time = 0;
 		stat->busy_time = 0;
+	}
+
+	/*
+	 * The counters hardly ever reach the threshold: with the CPU at its
+	 * top speed the memory stayed at 312 MHz 99% of the time.  A fast CPU
+	 * waits for memory, so both go up together.
+	 */
+	if (cpufreq_quick_get(0) >= 1066000) {
+		stat->total_time = 100;
+		stat->busy_time = 100;
 	}
 
 	pxa988_ddr_counter_reset(priv);

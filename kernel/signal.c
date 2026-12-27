@@ -987,6 +987,9 @@ static void complete_signal(int sig, struct task_struct *p, enum pid_type type)
 	struct signal_struct *signal = p->signal;
 	struct task_struct *t;
 
+	if (cgroup_freezing(p))
+		freezer_request_thaw(p);
+
 	/*
 	 * Now find a thread we can wake up to take the signal off the queue.
 	 *
