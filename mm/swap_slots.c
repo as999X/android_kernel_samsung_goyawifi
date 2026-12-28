@@ -321,9 +321,12 @@ swp_entry_t get_swap_page(struct page *page)
 	}
 
 #ifdef CONFIG_MEMCG
-	if (page->mem_cgroup && READ_ONCE(page->mem_cgroup->swap_disk) &&
-	    get_disk_swap_page(&entry))
-		goto out;
+	if (page->mem_cgroup) {
+		int tier = READ_ONCE(page->mem_cgroup->swap_tier);
+
+		if (tier && get_tier_swap_page(&entry, tier))
+			goto out;
+	}
 #endif
 
 	/*

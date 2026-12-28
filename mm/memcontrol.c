@@ -2992,13 +2992,15 @@ static ssize_t mem_cgroup_force_empty_write(struct kernfs_open_file *of,
 static u64 mem_cgroup_swap_disk_read(struct cgroup_subsys_state *css,
 				     struct cftype *cft)
 {
-	return mem_cgroup_from_css(css)->swap_disk;
+	return mem_cgroup_from_css(css)->swap_tier;
 }
 
 static int mem_cgroup_swap_disk_write(struct cgroup_subsys_state *css,
 				      struct cftype *cft, u64 val)
 {
-	WRITE_ONCE(mem_cgroup_from_css(css)->swap_disk, !!val);
+	if (val > SWAP_TIER_FAST)
+		return -EINVAL;
+	WRITE_ONCE(mem_cgroup_from_css(css)->swap_tier, val);
 	return 0;
 }
 

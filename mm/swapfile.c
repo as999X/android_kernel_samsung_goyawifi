@@ -951,10 +951,19 @@ static unsigned long scan_swap_map(struct swap_info_struct *si,
 }
 
 /*
- * One page from a swap area that is on a disk, for groups with
- * memory.swap_disk = 1. zram (SWP_SYNCHRONOUS_IO) is passed over.
+ * One slot from the swap area that memory.swap_disk of the page's group asks for:
+ * SWAP_TIER_DISK: a disk or a file, SWAP_TIER_FAST: /dev/block/zram0. Everything else takes the area with
+ * the highest priority. false: there is none or it is full, the caller goes on in the usual way.
  */
-bool get_disk_swap_page(swp_entry_t *entry)
+static bool swap_in_tier(struct swap_info_struct *si, int tier)
+{
+	const char *n = si->flags & SWP_BLKDEV && si->bdev ? si->bdev->bd_disk->disk_name : "";
+	bool zram = !strncmp(n, "zram", 4);
+
+	return tier == SWAP_TIER_FAST ? zram && !strcmp(n, "zram0") : !zram;
+}
+
+bool get_tier_swap_page(swp_entry_t *entry, int tier)
 {
 	unsigned int type;
 
@@ -964,10 +973,10 @@ bool get_disk_swap_page(swp_entry_t *entry)
 		struct swap_info_struct *si = READ_ONCE(swap_info[type]);
 		int n = 0;
 
-		if (!si || si->flags & SWP_SYNCHRONOUS_IO)
+		if (!si)
 			continue;
 		spin_lock(&si->lock);
-		if (si->flags & SWP_WRITEOK && si->highest_bit)
+		if (si->flags & SWP_WRITEOK && si->highest_bit && swap_in_tier(si, tier))
 			n = scan_swap_map_slots(si, SWAP_HAS_CACHE, 1, entry);
 		spin_unlock(&si->lock);
 		if (n)
