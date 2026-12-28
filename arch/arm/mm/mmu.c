@@ -1266,6 +1266,7 @@ void __init adjust_lowmem_bounds(void)
 
 static inline void prepare_page_table(void)
 {
+	struct memblock_region *reg;
 	unsigned long addr;
 	phys_addr_t end;
 
@@ -1283,9 +1284,18 @@ static inline void prepare_page_table(void)
 		pmd_clear(pmd_off_k(addr));
 
 	/*
-	 * Find the end of the first block of lowmem.
+	 * Find the end of the first block of lowmem.  Skip no-map regions:
+	 * on goyawifi the OBM carve-out at 0x0 is the first memblock region,
+	 * and using it would clear the PMDs of the running kernel (which then
+	 * only keeps executing thanks to stale section entries in the TLB).
 	 */
-	end = memblock.memory.regions[0].base + memblock.memory.regions[0].size;
+	end = 0;
+	for_each_memblock(memory, reg) {
+		if (memblock_is_nomap(reg))
+			continue;
+		end = reg->base + reg->size;
+		break;
+	}
 	if (end >= arm_lowmem_limit)
 		end = arm_lowmem_limit;
 
